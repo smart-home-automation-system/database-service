@@ -14,7 +14,8 @@ class WasteReminderTest {
     void should_read_the_values_of_the_api() {
         assertThat(WasteReminder.fromValue("advance")).isEqualTo(WasteReminder.ADVANCE);
         assertThat(WasteReminder.fromValue("evening")).isEqualTo(WasteReminder.EVENING);
-        assertThat(Arrays.stream(WasteReminder.values()).map(WasteReminder::getValue))
+        assertThat(Arrays.stream(WasteReminder.values()).map(WasteReminder::getValue).toList())
+            .containsExactly("advance", "evening")
             .allMatch(value -> value.matches(WasteReminder.VALUES));
     }
 
