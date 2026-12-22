@@ -8,6 +8,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.LocalDate;
+import java.time.Month;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -107,11 +108,15 @@ class WasteScheduleRulesTest {
 
     @Test
     void should_check_one_day_as_a_day_of_a_year() {
-        assertThatCode(() -> WasteScheduleRules.checkDay(DAY, List.of(MIXED))).doesNotThrowAnyException();
-        assertThatThrownBy(() -> WasteScheduleRules.checkDay(DAY, List.of()))
+        final List<WasteFraction> mixed = List.of(MIXED);
+        final List<WasteFraction> none = List.of();
+        final LocalDate outside = LocalDate.of(2100, Month.JANUARY, 4);
+
+        assertThatCode(() -> WasteScheduleRules.checkDay(DAY, mixed)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> WasteScheduleRules.checkDay(DAY, none))
             .isInstanceOf(InvalidWasteScheduleException.class)
             .hasMessage("2027-01-11 has no fraction");
-        assertThatThrownBy(() -> WasteScheduleRules.checkDay(LocalDate.of(2100, 1, 4), List.of(MIXED)))
+        assertThatThrownBy(() -> WasteScheduleRules.checkDay(outside, mixed))
             .isInstanceOf(InvalidWasteScheduleException.class)
             .hasMessage("The schedule covers the years 2000 to 2099: 2100");
     }

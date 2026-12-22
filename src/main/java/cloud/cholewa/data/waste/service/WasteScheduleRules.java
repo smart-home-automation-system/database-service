@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 //What a schedule written to this service must be (HAS-624), checked before any query runs. The bodies are not @Valid:
@@ -34,17 +35,23 @@ final class WasteScheduleRules {
         }
         final Set<LocalDate> seen = new HashSet<>();
         for (final WasteCollectionEntry day : days) {
-            if (day == null || day.getDate() == null) {
-                throw new InvalidWasteScheduleException("A collection day of " + year + " has no date");
+            //the model says the date is required, but nothing validates the body: JSON can leave it out
+            if (day == null) {
+                throw noDate(year);
             }
-            if (day.getDate().getYear() != year) {
-                throw new InvalidWasteScheduleException(day.getDate() + " is not a day of " + year);
+            final LocalDate date = Optional.ofNullable(day.getDate()).orElseThrow(() -> noDate(year));
+            if (date.getYear() != year) {
+                throw new InvalidWasteScheduleException(date + " is not a day of " + year);
             }
-            if (!seen.add(day.getDate())) {
-                throw new InvalidWasteScheduleException(day.getDate() + " is listed twice");
+            if (!seen.add(date)) {
+                throw new InvalidWasteScheduleException(date + " is listed twice");
             }
-            checkFractions(day.getDate(), day.getFractions());
+            checkFractions(date, day.getFractions());
         }
+    }
+
+    private static InvalidWasteScheduleException noDate(final int year) {
+        return new InvalidWasteScheduleException("A collection day of " + year + " has no date");
     }
 
     //one day: within the years of the API, with its fractions

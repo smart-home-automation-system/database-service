@@ -16,6 +16,7 @@ import reactor.core.publisher.Mono;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Month;
 import java.util.List;
 
 //The waste collection schedule of the house (HAS-624, epic HAS-622): dated collection days of the leaflet of the
@@ -27,8 +28,8 @@ import java.util.List;
 public class WasteCollectionService {
 
     //the first day the API does not answer for
-    private static final LocalDate END_OF_SCHEDULE = LocalDate.of(WasteScheduleRules.LAST_YEAR + 1, 1, 1);
-    private static final LocalDate START_OF_SCHEDULE = LocalDate.of(WasteScheduleRules.FIRST_YEAR, 1, 1);
+    private static final LocalDate END_OF_SCHEDULE = LocalDate.of(WasteScheduleRules.LAST_YEAR + 1, Month.JANUARY, 1);
+    private static final LocalDate START_OF_SCHEDULE = LocalDate.of(WasteScheduleRules.FIRST_YEAR, Month.JANUARY, 1);
 
     private final WasteCollectionRepository repository;
     private final WasteCollectionMapper mapper;
@@ -77,7 +78,8 @@ public class WasteCollectionService {
 
     private Mono<Void> writeYear(final int year, final List<WasteCollectionEntry> days) {
         final List<WasteCollectionEntity> entities = days.stream().map(WasteCollectionService::entity).toList();
-        return repository.replaceBetween(LocalDate.of(year, 1, 1), LocalDate.of(year + 1, 1, 1), entities, now());
+        return repository.replaceBetween(
+            LocalDate.of(year, Month.JANUARY, 1), LocalDate.of(year + 1, Month.JANUARY, 1), entities, now());
     }
 
     private static WasteCollectionEntity entity(final WasteCollectionEntry day) {
