@@ -1,8 +1,10 @@
 package cloud.cholewa.data.waste.api;
 
+import cloud.cholewa.data.waste.model.WasteReminder;
 import cloud.cholewa.data.waste.service.WasteCollectionService;
 import cloud.cholewa.home.model.WasteCollection;
 import cloud.cholewa.home.model.WasteCollectionEntry;
+import jakarta.validation.constraints.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -31,6 +33,7 @@ import java.util.List;
 public class WasteCollectionController {
 
     private static final String DATE = "yyyy-MM-dd";
+    private static final String KIND = "kind must be advance or evening";
 
     private final WasteCollectionService wasteCollectionService;
 
@@ -66,6 +69,34 @@ public class WasteCollectionController {
     @DeleteMapping("collections/{date}")
     Mono<ResponseEntity<Void>> removeDay(@PathVariable @DateTimeFormat(pattern = DATE) final LocalDate date) {
         return wasteCollectionService.removeDay(date)
+            .then(Mono.just(ResponseEntity.noContent().build()));
+    }
+
+    //HAS-625: the bins of the day are out, said by the member given (the dashboard, at once, no question). The member
+    //must exist; the first confirmation stays
+    @PutMapping("collections/{date}/put-out")
+    Mono<ResponseEntity<Void>> putOut(
+        @PathVariable @DateTimeFormat(pattern = DATE) final LocalDate date,
+        @RequestParam final String member
+    ) {
+        return wasteCollectionService.putOut(date, member)
+            .then(Mono.just(ResponseEntity.noContent().build()));
+    }
+
+    //the undo of a confirmation pressed by mistake; 204 also when nothing was confirmed
+    @DeleteMapping("collections/{date}/put-out")
+    Mono<ResponseEntity<Void>> undoPutOut(@PathVariable @DateTimeFormat(pattern = DATE) final LocalDate date) {
+        return wasteCollectionService.undoPutOut(date)
+            .then(Mono.just(ResponseEntity.noContent().build()));
+    }
+
+    //the mark of notification-service, once a reminder went: kind=advance or kind=evening, set once and kept
+    @PutMapping("collections/{date}/reminded")
+    Mono<ResponseEntity<Void>> markReminded(
+        @PathVariable @DateTimeFormat(pattern = DATE) final LocalDate date,
+        @RequestParam @Pattern(regexp = WasteReminder.VALUES, message = KIND) final String kind
+    ) {
+        return wasteCollectionService.reminded(date, WasteReminder.fromValue(kind))
             .then(Mono.just(ResponseEntity.noContent().build()));
     }
 }

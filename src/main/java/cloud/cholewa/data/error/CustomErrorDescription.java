@@ -28,7 +28,8 @@ public enum CustomErrorDescription implements ErrorId {
     NOT_FOUND_REQUEST("Household request not found"),
     INVALID_REQUEST("Invalid household request"),
     INVALID_WASTE_SCHEDULE("Invalid waste collection schedule"),
-    NOT_FOUND_WASTE_COLLECTION("Waste collection not found");
+    NOT_FOUND_WASTE_COLLECTION("Waste collection not found"),
+    INVALID_WASTE_RECIPIENTS("Invalid waste collection recipients");
 
     @Getter
     private final String description;

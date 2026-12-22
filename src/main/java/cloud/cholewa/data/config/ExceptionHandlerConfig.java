@@ -17,6 +17,7 @@ import cloud.cholewa.data.error.MemberDeviceNotFoundException;
 import cloud.cholewa.data.error.InvalidMemberRequestException;
 import cloud.cholewa.data.error.MemberRequestNotFoundException;
 import cloud.cholewa.data.error.MemberSwitchedOffException;
+import cloud.cholewa.data.error.InvalidWasteRecipientsException;
 import cloud.cholewa.data.error.InvalidWasteScheduleException;
 import cloud.cholewa.data.error.WasteCollectionNotFoundException;
 import cloud.cholewa.data.error.processor.InvalidRequestParameterProcessor;
@@ -38,6 +39,7 @@ import static cloud.cholewa.data.error.CustomErrorDescription.HOUSEHOLD_CONFLICT
 import static cloud.cholewa.data.error.CustomErrorDescription.INVALID_DEVICE;
 import static cloud.cholewa.data.error.CustomErrorDescription.INVALID_HOUSEHOLD_MEMBER;
 import static cloud.cholewa.data.error.CustomErrorDescription.INVALID_REQUEST;
+import static cloud.cholewa.data.error.CustomErrorDescription.INVALID_WASTE_RECIPIENTS;
 import static cloud.cholewa.data.error.CustomErrorDescription.INVALID_WASTE_SCHEDULE;
 import static cloud.cholewa.data.error.CustomErrorDescription.MEMBER_SWITCHED_OFF;
 import static cloud.cholewa.data.error.CustomErrorDescription.NOT_FOUND_DAY_OFF;
@@ -89,6 +91,7 @@ public class ExceptionHandlerConfig {
                 Map.entry(InvalidMemberRequestException.class, new DomainExceptionProcessor(BAD_REQUEST, INVALID_REQUEST)),
                 Map.entry(InvalidWasteScheduleException.class, new DomainExceptionProcessor(BAD_REQUEST, INVALID_WASTE_SCHEDULE)),
                 Map.entry(WasteCollectionNotFoundException.class, new DomainExceptionProcessor(NOT_FOUND, NOT_FOUND_WASTE_COLLECTION)),
+                Map.entry(InvalidWasteRecipientsException.class, new DomainExceptionProcessor(BAD_REQUEST, INVALID_WASTE_RECIPIENTS)),
                 //constraints on query parameters and path variables; without it the cholewa-commons
                 //default answers a bare "Validation failure". Not a named cause, so no code
                 Map.entry(HandlerMethodValidationException.class, new InvalidRequestParameterProcessor())

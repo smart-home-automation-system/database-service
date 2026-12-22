@@ -1,6 +1,7 @@
 package cloud.cholewa.data.waste.repository;
 
 import cloud.cholewa.data.waste.model.WasteCollectionEntity;
+import cloud.cholewa.data.waste.model.WasteReminder;
 import cloud.cholewa.home.model.WasteFraction;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
@@ -46,7 +47,29 @@ public class WasteCollectionRepository {
         VALUES (:date, CAST(:fractions AS TEXT[]), :createdAt)
         ON CONFLICT (date) DO UPDATE SET fractions = EXCLUDED.fractions""";
 
+    //HAS-625: the first confirmation stays, who and when - a second press changes nothing
+    private static final String MARK_PUT_OUT = """
+        UPDATE waste_collections
+        SET put_out_at = COALESCE(put_out_at, :at),
+            put_out_by = CASE WHEN put_out_at IS NULL THEN :member ELSE put_out_by END
+        WHERE date = :date""";
+
+    //the undo of a confirmation pressed by mistake; a day not confirmed stays as it is
+    private static final String CLEAR_PUT_OUT = """
+        UPDATE waste_collections SET put_out_at = NULL, put_out_by = NULL
+        WHERE date = :date""";
+
+    //each reminder once: the first time stays. A statement each, never a column named by the caller
+    private static final String MARK_ADVANCE_REMINDED = """
+        UPDATE waste_collections SET advance_reminded_at = COALESCE(advance_reminded_at, :at)
+        WHERE date = :date""";
+
+    private static final String MARK_EVENING_REMINDED = """
+        UPDATE waste_collections SET evening_reminded_at = COALESCE(evening_reminded_at, :at)
+        WHERE date = :date""";
+
     private static final String DATE = "date";
+    private static final String AT = "at";
 
     private final R2dbcEntityTemplate template;
 
@@ -89,6 +112,33 @@ public class WasteCollectionRepository {
     //the number of rows that went: none when the day was not stored
     public Mono<Long> deleteByDate(final LocalDate date) {
         return template.delete(Query.query(Criteria.where(DATE).is(date)), WasteCollectionEntity.class);
+    }
+
+    //HAS-625: each mark one statement on the row of the day - the number of rows it found: none when the day is not
+    //stored, one whether the mark was set now or before (PostgreSQL counts the rows matched)
+    public Mono<Long> markPutOut(final LocalDate date, final LocalDateTime at, final String member) {
+        return template.getDatabaseClient().sql(MARK_PUT_OUT)
+            .bind(DATE, date)
+            .bind(AT, at)
+            .bind("member", member)
+            .fetch()
+            .rowsUpdated();
+    }
+
+    public Mono<Long> clearPutOut(final LocalDate date) {
+        return template.getDatabaseClient().sql(CLEAR_PUT_OUT)
+            .bind(DATE, date)
+            .fetch()
+            .rowsUpdated();
+    }
+
+    public Mono<Long> markReminded(final LocalDate date, final WasteReminder reminder, final LocalDateTime at) {
+        final String statement = reminder == WasteReminder.ADVANCE ? MARK_ADVANCE_REMINDED : MARK_EVENING_REMINDED;
+        return template.getDatabaseClient().sql(statement)
+            .bind(DATE, date)
+            .bind(AT, at)
+            .fetch()
+            .rowsUpdated();
     }
 
     //as every enum of this database is stored: the name of the constant

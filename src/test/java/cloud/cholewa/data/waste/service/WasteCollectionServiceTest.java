@@ -1,9 +1,13 @@
 package cloud.cholewa.data.waste.service;
 
+import cloud.cholewa.data.error.HouseholdMemberNotFoundException;
 import cloud.cholewa.data.error.InvalidWasteScheduleException;
 import cloud.cholewa.data.error.WasteCollectionNotFoundException;
+import cloud.cholewa.data.household.model.HouseholdMemberEntity;
+import cloud.cholewa.data.household.repository.HouseholdMemberRepository;
 import cloud.cholewa.data.waste.mapper.WasteCollectionMapperImpl;
 import cloud.cholewa.data.waste.model.WasteCollectionEntity;
+import cloud.cholewa.data.waste.model.WasteReminder;
 import cloud.cholewa.data.waste.repository.WasteCollectionRepository;
 import cloud.cholewa.home.model.WasteCollection;
 import cloud.cholewa.home.model.WasteCollectionEntry;
@@ -13,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -47,13 +52,17 @@ class WasteCollectionServiceTest {
     @Mock
     private WasteCollectionRepository repository;
 
+    @Mock
+    private HouseholdMemberRepository householdMemberRepository;
+
     private WasteCollectionService sut;
 
     //23:30 of New Year's Eve in the house is 22:30 UTC of the same day: the house is in 2027 an hour before the pod
     @BeforeEach
     void setUp() {
         final Clock newYearsNight = Clock.fixed(Instant.parse("2026-12-31T23:30:00Z"), HOUSE);
-        sut = new WasteCollectionService(repository, new WasteCollectionMapperImpl(), newYearsNight);
+        sut = new WasteCollectionService(
+            repository, new WasteCollectionMapperImpl(), householdMemberRepository, newYearsNight);
     }
 
     @Test
@@ -159,6 +168,83 @@ class WasteCollectionServiceTest {
             .verifyErrorSatisfies(error -> assertThat(error)
                 .isInstanceOf(WasteCollectionNotFoundException.class)
                 .hasMessage("No waste collection is stored for: 2027-01-11"));
+    }
+
+    //the marks of a stored day answered as the SDK model has them
+    @Test
+    void should_answer_the_marks_of_a_day() {
+        final LocalDateTime evening = LocalDateTime.of(2027, 1, 10, 19, 0);
+        when(repository.findAllBetween(LocalDate.of(2027, 1, 1), LocalDate.of(2028, 1, 1))).thenReturn(Flux.just(
+            WasteCollectionEntity.builder().date(DAY).fractions(List.of(MIXED))
+                .putOutAt(evening.plusMinutes(5)).putOutBy("Anna").eveningRemindedAt(evening).build()));
+
+        sut.collections(null, null).as(StepVerifier::create)
+            .assertNext(days -> assertThat(days).containsExactly(WasteCollection.builder()
+                .date(DAY).fractions(List.of(MIXED))
+                .putOutAt(evening.plusMinutes(5)).putOutBy("Anna").eveningRemindedAt(evening).build()))
+            .verifyComplete();
+    }
+
+    //the member as the registry spells the name, the time of the house
+    @Test
+    void should_confirm_a_day_put_out_by_a_member_of_the_registry() {
+        when(householdMemberRepository.findByNameIgnoreCase("anna")).thenReturn(Mono.just(member("Anna")));
+        when(repository.markPutOut(DAY, LocalDateTime.of(2027, 1, 1, 0, 30), "Anna")).thenReturn(Mono.just(1L));
+
+        sut.putOut(DAY, "anna").as(StepVerifier::create).verifyComplete();
+    }
+
+    @Test
+    void should_refuse_a_confirmation_of_a_member_unknown_before_any_write() {
+        when(householdMemberRepository.findByNameIgnoreCase("Nobody")).thenReturn(Mono.empty());
+
+        sut.putOut(DAY, "Nobody").as(StepVerifier::create)
+            .verifyError(HouseholdMemberNotFoundException.class);
+
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void should_answer_a_confirmation_of_a_day_not_stored_as_not_found() {
+        when(householdMemberRepository.findByNameIgnoreCase("Anna")).thenReturn(Mono.just(member("Anna")));
+        when(repository.markPutOut(any(), any(), any())).thenReturn(Mono.just(0L));
+
+        sut.putOut(DAY, "Anna").as(StepVerifier::create)
+            .verifyError(WasteCollectionNotFoundException.class);
+    }
+
+    @Test
+    void should_undo_a_confirmation() {
+        when(repository.clearPutOut(DAY)).thenReturn(Mono.just(1L));
+
+        sut.undoPutOut(DAY).as(StepVerifier::create).verifyComplete();
+    }
+
+    @Test
+    void should_answer_an_undo_of_a_day_not_stored_as_not_found() {
+        when(repository.clearPutOut(DAY)).thenReturn(Mono.just(0L));
+
+        sut.undoPutOut(DAY).as(StepVerifier::create).verifyError(WasteCollectionNotFoundException.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(WasteReminder.class)
+    void should_mark_a_reminder_in_the_time_of_the_house(final WasteReminder reminder) {
+        when(repository.markReminded(DAY, reminder, LocalDateTime.of(2027, 1, 1, 0, 30))).thenReturn(Mono.just(1L));
+
+        sut.reminded(DAY, reminder).as(StepVerifier::create).verifyComplete();
+    }
+
+    @Test
+    void should_answer_a_reminder_of_a_day_not_stored_as_not_found() {
+        when(repository.markReminded(any(), any(), any())).thenReturn(Mono.just(0L));
+
+        sut.reminded(DAY, WasteReminder.EVENING).as(StepVerifier::create)
+            .verifyError(WasteCollectionNotFoundException.class);
+    }
+
+    private static HouseholdMemberEntity member(final String name) {
+        return new HouseholdMemberEntity(7L, null, null, name, "+48500000001", true, null, List.of(), List.of());
     }
 
     private static WasteCollectionEntity entity(final LocalDate date, final WasteFraction... fractions) {

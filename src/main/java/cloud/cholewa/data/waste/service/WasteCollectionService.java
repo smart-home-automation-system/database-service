@@ -1,8 +1,12 @@
 package cloud.cholewa.data.waste.service;
 
+import cloud.cholewa.data.error.HouseholdMemberNotFoundException;
 import cloud.cholewa.data.error.WasteCollectionNotFoundException;
+import cloud.cholewa.data.household.model.HouseholdMemberEntity;
+import cloud.cholewa.data.household.repository.HouseholdMemberRepository;
 import cloud.cholewa.data.waste.mapper.WasteCollectionMapper;
 import cloud.cholewa.data.waste.model.WasteCollectionEntity;
+import cloud.cholewa.data.waste.model.WasteReminder;
 import cloud.cholewa.data.waste.repository.WasteCollectionRepository;
 import cloud.cholewa.home.model.WasteCollection;
 import cloud.cholewa.home.model.WasteCollectionEntry;
@@ -21,7 +25,8 @@ import java.util.List;
 
 //The waste collection schedule of the house (HAS-624, epic HAS-622): dated collection days of the leaflet of the
 //collection company, written a year at a time and corrected a day at a time. Read by notification-service, which
-//reminds the household, and by the dashboard
+//reminds the household, and by the dashboard. HAS-625 adds the marks of a day: who confirmed the bins are out, and
+//which reminder went - each set once, in the local time of the house
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -33,6 +38,7 @@ public class WasteCollectionService {
 
     private final WasteCollectionRepository repository;
     private final WasteCollectionMapper mapper;
+    private final HouseholdMemberRepository householdMemberRepository;
     private final Clock clock;
 
     //The days of a range, the start included and the end not, in the order of the calendar. A bound left out is the
@@ -66,6 +72,43 @@ public class WasteCollectionService {
             .switchIfEmpty(Mono.error(() -> WasteCollectionNotFoundException.forDate(date)))
             .doOnNext(removed -> log.info("Waste collection removed: {}", date))
             .then();
+    }
+
+    //The bins of the day are out, said by a member (HAS-625). The member must exist - a trace of who pressed, stored as
+    //the registry spells the name - and is never judged by role, permission or being switched on. The first
+    //confirmation stays, who and when, so a second press is no error
+    public Mono<Void> putOut(final LocalDate date, final String member) {
+        return householdMemberRepository.findByNameIgnoreCase(member)
+            .switchIfEmpty(Mono.error(() -> HouseholdMemberNotFoundException.forName(member)))
+            .flatMap(found -> markPutOut(date, found));
+    }
+
+    //the undo of a confirmation pressed by mistake - done also when nothing was confirmed
+    public Mono<Void> undoPutOut(final LocalDate date) {
+        return found(date, repository.clearPutOut(date))
+            .doOnNext(changed -> log.info("Waste collection {}: put-out confirmation cleared", date))
+            .then();
+    }
+
+    //notification-service sent that reminder of the day: the mark is set once and keeps its first time
+    public Mono<Void> reminded(final LocalDate date, final WasteReminder reminder) {
+        return found(date, Mono.defer(() -> repository.markReminded(date, reminder, now())))
+            .doOnNext(changed -> log.info("Waste collection {}: {} reminder marked", date, reminder.getValue()))
+            .then();
+    }
+
+    private Mono<Void> markPutOut(final LocalDate date, final HouseholdMemberEntity member) {
+        return found(date, Mono.defer(() -> repository.markPutOut(date, now(), member.getName())))
+            .doOnNext(changed -> log.info(
+                "Waste collection {}: put out pressed by [{}] (a confirmation stored before stays)", date, member.getName()))
+            .then();
+    }
+
+    //a mark found no row: the day is not stored
+    private static Mono<Long> found(final LocalDate date, final Mono<Long> changed) {
+        return changed
+            .filter(rows -> rows > 0)
+            .switchIfEmpty(Mono.error(() -> WasteCollectionNotFoundException.forDate(date)));
     }
 
     private Mono<List<WasteCollection>> collectionsOf(final Range range) {
