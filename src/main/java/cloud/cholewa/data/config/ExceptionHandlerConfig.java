@@ -17,6 +17,8 @@ import cloud.cholewa.data.error.MemberDeviceNotFoundException;
 import cloud.cholewa.data.error.InvalidMemberRequestException;
 import cloud.cholewa.data.error.MemberRequestNotFoundException;
 import cloud.cholewa.data.error.MemberSwitchedOffException;
+import cloud.cholewa.data.error.InvalidWasteScheduleException;
+import cloud.cholewa.data.error.WasteCollectionNotFoundException;
 import cloud.cholewa.data.error.processor.InvalidRequestParameterProcessor;
 import org.springframework.boot.autoconfigure.web.WebProperties;
 import org.springframework.boot.webflux.error.ErrorAttributes;
@@ -36,6 +38,7 @@ import static cloud.cholewa.data.error.CustomErrorDescription.HOUSEHOLD_CONFLICT
 import static cloud.cholewa.data.error.CustomErrorDescription.INVALID_DEVICE;
 import static cloud.cholewa.data.error.CustomErrorDescription.INVALID_HOUSEHOLD_MEMBER;
 import static cloud.cholewa.data.error.CustomErrorDescription.INVALID_REQUEST;
+import static cloud.cholewa.data.error.CustomErrorDescription.INVALID_WASTE_SCHEDULE;
 import static cloud.cholewa.data.error.CustomErrorDescription.MEMBER_SWITCHED_OFF;
 import static cloud.cholewa.data.error.CustomErrorDescription.NOT_FOUND_DAY_OFF;
 import static cloud.cholewa.data.error.CustomErrorDescription.NOT_FOUND_DEVICE;
@@ -43,6 +46,7 @@ import static cloud.cholewa.data.error.CustomErrorDescription.NOT_FOUND_DEVICE_C
 import static cloud.cholewa.data.error.CustomErrorDescription.NOT_FOUND_HOUSEHOLD_MEMBER;
 import static cloud.cholewa.data.error.CustomErrorDescription.NOT_FOUND_MEMBER_DEVICE;
 import static cloud.cholewa.data.error.CustomErrorDescription.NOT_FOUND_REQUEST;
+import static cloud.cholewa.data.error.CustomErrorDescription.NOT_FOUND_WASTE_COLLECTION;
 import static cloud.cholewa.data.error.CustomErrorDescription.UNKNOWN_GATEWAY;
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.CONFLICT;
@@ -83,6 +87,8 @@ public class ExceptionHandlerConfig {
                 Map.entry(MemberSwitchedOffException.class, new DomainExceptionProcessor(CONFLICT, MEMBER_SWITCHED_OFF)),
                 Map.entry(MemberRequestNotFoundException.class, new DomainExceptionProcessor(NOT_FOUND, NOT_FOUND_REQUEST)),
                 Map.entry(InvalidMemberRequestException.class, new DomainExceptionProcessor(BAD_REQUEST, INVALID_REQUEST)),
+                Map.entry(InvalidWasteScheduleException.class, new DomainExceptionProcessor(BAD_REQUEST, INVALID_WASTE_SCHEDULE)),
+                Map.entry(WasteCollectionNotFoundException.class, new DomainExceptionProcessor(NOT_FOUND, NOT_FOUND_WASTE_COLLECTION)),
                 //constraints on query parameters and path variables; without it the cholewa-commons
                 //default answers a bare "Validation failure". Not a named cause, so no code
                 Map.entry(HandlerMethodValidationException.class, new InvalidRequestParameterProcessor())

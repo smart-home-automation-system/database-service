@@ -32,6 +32,11 @@ database:
     # instead. Not to be dropped as "equal to the library default" - the default may change
     max-size: 4
 
+household:
+  waste:
+    # the zone of the house: the year a read of the waste collections defaults to (HAS-624) - the pod runs in UTC
+    zone: Europe/Warsaw
+
 server:
   port: 6200
 management:

@@ -99,6 +99,7 @@ abstract class OnPostgres {
         execute("DELETE FROM household_members");
         execute("DELETE FROM devices");
         execute("DELETE FROM days_off");
+        execute("DELETE FROM waste_collections");
     }
 
     protected void execute(final String sql) {

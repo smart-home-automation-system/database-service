@@ -2,7 +2,7 @@
 
 `cloud.cholewa:database-service` — the **persistence facade** of the smart home: the other
 services never talk to PostgreSQL themselves, they call this one over REST. Reactive (WebFlux,
-Spring Data R2DBC), Flyway for the schema. Java 21, Spring Boot 4.2.0
+Spring Data R2DBC), Flyway for the schema. Java 21, Spring Boot 4.2.1
 (`spring-boot-starter-parent`), Maven. Local port **6005** (management **8005**); in the deployed
 `home` profile **6200** with Actuator on **8200**, where the probes and the Prometheus scrape go.
 Docker image `magikabdul/database-service`; the pom keeps `0.0.1-SNAPSHOT`, the released version
@@ -15,7 +15,7 @@ specific to this repo. When opened as part of the workspace, those rules apply h
 
 ## What it stores
 
-Four independent domains, one package each under `cloud.cholewa.data`, all following the same
+Five independent domains, one package each under `cloud.cholewa.data`, all following the same
 layering `api` → `service` → `repository`, with MapStruct mappers between the entities and the
 `smart-home-sdk` models:
 
@@ -39,6 +39,10 @@ layering `api` → `service` → `repository`, with MapStruct mappers between th
 - **`calendar`** - the calendar of the house (HAS-224): which days are days off. The statutory
   holidays of Poland are computed, the days the household adds are the table `days_off`. Read
   by the schedules of the blinds to come. Routed by the gateway since its 0.5.0 (HAS-225).
+
+- **`waste`** - the waste collection schedule of the house (HAS-624, epic HAS-622): the dated
+  collection days of the yearly leaflet, table `waste_collections`. Below the routed
+  `/household/waste`, so no gateway change.
 
 Routing: inside the cluster callers use k8s DNS (`http://database-service:6200`).
 `api-gateway-service` routes `/device/configuration/**`, `/device/registry/**`, `/household/**`
@@ -624,6 +628,35 @@ household will be written by the dashboard and from Bruno.
   (a day *on*), not a `DELETE`.
 - A new table for the tests on PostgreSQL: `OnPostgres.emptyTheTables` empties it too.
 
+## Waste collections - the parts worth knowing before changing anything
+
+`waste` (HAS-624, epic HAS-622, `V28`, table `waste_collections`): the yearly schedule of the collection company
+as dated days, answered as `WasteCollection` of SDK 1.32.0. Written a year at a time by the `waste-schedule` skill
+(HAS-629), a day at a time by the dashboard (HAS-628); read by `notification-service` (HAS-626) and the dashboard.
+
+- **Days, never a rule**: holidays move collections and the leaflet gives dates. One row per day, the day is the key.
+- **The day of a write is in the path, the body is `WasteCollectionRequest`** - a record of this service, like
+  `DayOffRequest` (owner, 2026-12-22): `WasteCollectionEntry` of the SDK, the day of a year, carries its date too.
+- **The bodies are not `@Valid`**: `WasteScheduleRules` checks them before any query and answers
+  `400 INVALID_WASTE_SCHEDULE` with the reason, which the dashboard words. The schema repeats what one row can say
+  (1 to 6 fractions, none `NULL`); a fraction twice is the service's to refuse.
+- **A year is one statement** (`WasteCollectionRepository.REPLACE_YEAR`, a data-modifying CTE): the days of the
+  year the body leaves out are deleted, the others upserted with `ON CONFLICT (date) DO UPDATE SET fractions`, so a
+  day that stays keeps its row - **every column HAS-625 adds survives a rewrite of the year only because the upsert
+  names `fractions` alone**; keep it that way. The days travel as two `TEXT[]` of the same length, the fractions of
+  a day joined by commas (PostgreSQL unnests no array of arrays of different lengths; no constant name holds a
+  comma). PostgreSQL's own, so `WasteCollectionsOnPostgresTest` is its only test. An empty list clears the year.
+- **The fractions are `TEXT[]` of the constant names**, in the order written - the rooms and permissions once more:
+  no CHECK of the names, so a new `WasteFraction` needs no migration, but **a reader that does not know it fails on
+  the whole range** - this service, `notification-service` and the dashboard move before a day holds it.
+- **The default range is the current year of the house**, from the `Clock` of `WasteConfig`
+  (`household.waste.zone: Europe/Warsaw` in the shared document): the pod runs in UTC, and between 23:00 and midnight
+  of 31 December the two years differ. `created_at` is written in that clock too - unlike `days_off` and the
+  registry, which use the zone of the JVM; the marks of HAS-625 are in the local time of the house (the SDK says so).
+- **2000 to 2099 is a bound of the API**, the one of the calendar: a year or a day outside it is
+  `INVALID_WASTE_SCHEDULE`, a range outside it a `400` without a code.
+- **Dates are read by the pattern `yyyy-MM-dd`**, said on every parameter - the rule of the calendar.
+
 ## Eaton configuration — query parameters are validated too
 
 `GET /device/configuration/eaton` rejects a `point` outside 1..99 with 400 (HAS-145); before, the
@@ -741,7 +774,8 @@ ERROR**, in the shared `Handled [<class>]: <message>` form — a 4xx at ERROR fe
 
 ## Build, tests & gotchas
 
-- SDK **1.26.0** since HAS-510 (`MemberPermission.AMPLIFIER_UNLOCK`, HAS-509 - no migration, `permissions` is `TEXT[]`
+- SDK **1.32.0** since HAS-624 (`WasteFraction`, `WasteCollectionEntry`, `WasteCollection` - `V28`; new types only, 1.27.0
+  to 1.31.0 were skipped: their household events are not read here); 1.26.0 since HAS-510 (`MemberPermission.AMPLIFIER_UNLOCK`, HAS-509 - no migration, `permissions` is `TEXT[]`
   of the constant names; grant it to nobody before presence, appliance and gate run 1.26.0); 1.25.0 was skipped (its
   `GateOpenSource.PANEL` is not read here); 1.24.0 since HAS-457 (`DeviceKind.SMOKE_DETECTOR` / `CO_DETECTOR` / `HEAT_DETECTOR`, `XsenseBinding`,
   `SmartVendor.XSENSE` - `V27`; the release before 0.28.0 cannot read a stored detector; the fire alarm events are not
@@ -783,7 +817,7 @@ ERROR**, in the shared `Handled [<class>]: <message>` form — a 4xx at ERROR fe
   `SchemaMigrationOnPostgresTest`, `HouseholdRegistryOnPostgresTest`,
   `EatonConfigurationOnPostgresTest`, `DeviceRegistryOnPostgresTest`,
   `DeviceRegistryWritesOnPostgresTest`, `CalendarOnPostgresTest`, `PushSubscriptionsOnPostgresTest`,
-  `MemberRequestsOnPostgresTest`. What to know before touching them:
+  `MemberRequestsOnPostgresTest`, `WasteCollectionsOnPostgresTest`. What to know before touching them:
   - **They start the whole application** (`@SpringBootTest`, nothing mocked) on a
     `postgres:17-alpine` in Docker (Testcontainers, versions managed by Boot). The `test`
     profile switches Flyway off; `OnPostgres` switches it on and points `database.*` and

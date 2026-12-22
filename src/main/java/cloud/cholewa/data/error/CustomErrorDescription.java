@@ -26,7 +26,9 @@ public enum CustomErrorDescription implements ErrorId {
     NOT_FOUND_DAY_OFF("Day off not found"),
     MEMBER_SWITCHED_OFF("Household member is switched off"),
     NOT_FOUND_REQUEST("Household request not found"),
-    INVALID_REQUEST("Invalid household request");
+    INVALID_REQUEST("Invalid household request"),
+    INVALID_WASTE_SCHEDULE("Invalid waste collection schedule"),
+    NOT_FOUND_WASTE_COLLECTION("Waste collection not found");
 
     @Getter
     private final String description;
