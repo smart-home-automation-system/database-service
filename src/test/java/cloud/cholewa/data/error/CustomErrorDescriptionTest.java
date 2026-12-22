@@ -33,7 +33,8 @@ class CustomErrorDescriptionTest {
                 "NOT_FOUND_REQUEST",
                 "INVALID_REQUEST",
                 "INVALID_WASTE_SCHEDULE",
-                "NOT_FOUND_WASTE_COLLECTION"
+                "NOT_FOUND_WASTE_COLLECTION",
+                "INVALID_WASTE_RECIPIENTS"
             );
     }
 }

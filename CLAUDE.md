@@ -41,7 +41,8 @@ layering `api` → `service` → `repository`, with MapStruct mappers between th
   by the schedules of the blinds to come. Routed by the gateway since its 0.5.0 (HAS-225).
 
 - **`waste`** - the waste collection schedule of the house (HAS-624, epic HAS-622): the dated
-  collection days of the yearly leaflet, table `waste_collections`. Below the routed
+  collection days of the yearly leaflet, table `waste_collections`, with the marks of a day and the recipients of
+  the reminders (HAS-625, table `waste_recipients`). Below the routed
   `/household/waste`, so no gateway change.
 
 Routing: inside the cluster callers use k8s DNS (`http://database-service:6200`).
@@ -652,10 +653,32 @@ as dated days, answered as `WasteCollection` of SDK 1.32.0. Written a year at a 
 - **The default range is the current year of the house**, from the `Clock` of `WasteConfig`
   (`household.waste.zone: Europe/Warsaw` in the shared document): the pod runs in UTC, and between 23:00 and midnight
   of 31 December the two years differ. `created_at` is written in that clock too - unlike `days_off` and the
-  registry, which use the zone of the JVM; the marks of HAS-625 are in the local time of the house (the SDK says so).
+  registry, which use the zone of the JVM; the marks of HAS-625 are written in that clock too, the local time of the house (the SDK says so).
 - **2000 to 2099 is a bound of the API**, the one of the calendar: a year or a day outside it is
   `INVALID_WASTE_SCHEDULE`, a range outside it a `400` without a code.
 - **Dates are read by the pattern `yyyy-MM-dd`**, said on every parameter - the rule of the calendar.
+- **The marks of a day** (HAS-625, `V29`): `put_out_at` / `put_out_by` (the bins are out, said by a member),
+  `advance_reminded_at` / `evening_reminded_at` (notification-service sent that reminder). Each a conditional
+  `UPDATE` of one statement (`COALESCE` keeps the first time - a reminder marked is never sent again, the first
+  confirmation stays, who and when); `DELETE .../put-out` is the undo and clears both put-out columns. A write that
+  finds no row is `404 NOT_FOUND_WASTE_COLLECTION` - PostgreSQL counts the rows matched, so a mark set before is
+  still one row. A mark not set is left out of the answer (`NON_EMPTY` of the SDK model).
+- **`put_out_by` is history, not a reference** (the rule of `author` / `done_by` of the requests): the name as
+  the registry spells it when the member pressed, kept through a rename or a removal. The member must exist
+  (`404 NOT_FOUND_HOUSEHOLD_MEMBER`) and is never judged by role, permission or being switched on - the owner's rule
+  that the dashboard alone decides who sees the button.
+- **The recipients are members referenced by id** (`waste_recipients.member_id`, `ON DELETE CASCADE`), answered as
+  the names the registry spells now, ordered by `upper(name)`. `PUT /household/waste/recipients` replaces the list
+  whole in one statement (a CTE deleting the members not named, `INSERT ... ON CONFLICT DO NOTHING` for the rest, so a
+  recipient that stays keeps its row; an empty list clears it). `WasteRecipientRules` refuses a missing or blank
+  name, more than 20, and - after one read of the registry (`LOOK_UP`, names matched with `upper()` on both sides)
+  - a name of nobody, a member switched off, a member named twice whatever the case: `400 INVALID_WASTE_RECIPIENTS`
+  with the name in `details`. The write takes `active` members only, so a member switched off between the check and
+  the write is left out rather than stored. **A recipient switched off later stays on the list** - notification-service
+  warns about one (HAS-626), the dashboard shows the strip only to an active profile anyway.
+- **Everything is below the routed `/household`**, the marking of notification-service included
+  (`PUT .../reminded?kind=advance|evening`) - reachable through the gateway like `/household/requests/sent`, accepted
+  with the task. `kind` is checked by a `@Pattern` on the parameter (400 without a code, the values lower case).
 
 ## Eaton configuration — query parameters are validated too
 
@@ -817,7 +840,8 @@ ERROR**, in the shared `Handled [<class>]: <message>` form — a 4xx at ERROR fe
   `SchemaMigrationOnPostgresTest`, `HouseholdRegistryOnPostgresTest`,
   `EatonConfigurationOnPostgresTest`, `DeviceRegistryOnPostgresTest`,
   `DeviceRegistryWritesOnPostgresTest`, `CalendarOnPostgresTest`, `PushSubscriptionsOnPostgresTest`,
-  `MemberRequestsOnPostgresTest`, `WasteCollectionsOnPostgresTest`. What to know before touching them:
+  `MemberRequestsOnPostgresTest`, `WasteCollectionsOnPostgresTest`, `WasteMarksOnPostgresTest`,
+  `WasteRecipientsOnPostgresTest`. What to know before touching them:
   - **They start the whole application** (`@SpringBootTest`, nothing mocked) on a
     `postgres:17-alpine` in Docker (Testcontainers, versions managed by Boot). The `test`
     profile switches Flyway off; `OnPostgres` switches it on and points `database.*` and

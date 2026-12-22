@@ -1,8 +1,10 @@
 package cloud.cholewa.data.waste.api;
 
 import cloud.cholewa.data.config.ExceptionHandlerConfig;
+import cloud.cholewa.data.error.HouseholdMemberNotFoundException;
 import cloud.cholewa.data.error.InvalidWasteScheduleException;
 import cloud.cholewa.data.error.WasteCollectionNotFoundException;
+import cloud.cholewa.data.waste.model.WasteReminder;
 import cloud.cholewa.data.waste.service.WasteCollectionService;
 import cloud.cholewa.home.model.WasteCollection;
 import cloud.cholewa.home.model.WasteCollectionEntry;
@@ -20,6 +22,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static cloud.cholewa.home.model.WasteFraction.BIO;
@@ -208,6 +211,117 @@ class WasteCollectionControllerTest {
 
         webTestClient.delete()
             .uri("/household/waste/collections/2027-01-11")
+            .exchange()
+            .expectStatus().isNotFound()
+            .expectBody()
+            .jsonPath("$.errors[0].code").isEqualTo("NOT_FOUND_WASTE_COLLECTION");
+    }
+
+    //the marks as the SDK writes them: local times of the house, no offset
+    @Test
+    void should_answer_the_marks_that_are_set() {
+        when(wasteCollectionService.collections(null, null)).thenReturn(Mono.just(List.of(
+            WasteCollection.builder().date(FIRST_COLLECTION).fractions(List.of(MIXED))
+                .putOutAt(LocalDateTime.of(2027, 1, 10, 19, 5)).putOutBy("Anna")
+                .advanceRemindedAt(LocalDateTime.of(2027, 1, 9, 9, 0))
+                .eveningRemindedAt(LocalDateTime.of(2027, 1, 10, 19, 0)).build())));
+
+        webTestClient.get()
+            .uri("/household/waste/collections")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json("""
+                [{
+                  "date": "2027-01-11", "fractions": ["mixed"],
+                  "putOutAt": "2027-01-10T19:05:00", "putOutBy": "Anna",
+                  "advanceRemindedAt": "2027-01-09T09:00:00", "eveningRemindedAt": "2027-01-10T19:00:00"
+                }]""", JsonCompareMode.STRICT);
+    }
+
+    @Test
+    void should_confirm_a_day_put_out_by_the_member_given() {
+        when(wasteCollectionService.putOut(FIRST_COLLECTION, "Anna")).thenReturn(Mono.empty());
+
+        webTestClient.put()
+            .uri("/household/waste/collections/2027-01-11/put-out?member=Anna")
+            .exchange()
+            .expectStatus().isNoContent();
+
+        verify(wasteCollectionService).putOut(FIRST_COLLECTION, "Anna");
+    }
+
+    @Test
+    void should_refuse_a_confirmation_without_a_member() {
+        webTestClient.put()
+            .uri("/household/waste/collections/2027-01-11/put-out")
+            .exchange()
+            .expectStatus().isBadRequest();
+
+        verifyNoInteractions(wasteCollectionService);
+    }
+
+    @Test
+    void should_answer_a_member_unknown_with_its_code() {
+        when(wasteCollectionService.putOut(FIRST_COLLECTION, "Nobody"))
+            .thenReturn(Mono.error(HouseholdMemberNotFoundException.forName("Nobody")));
+
+        webTestClient.put()
+            .uri("/household/waste/collections/2027-01-11/put-out?member=Nobody")
+            .exchange()
+            .expectStatus().isNotFound()
+            .expectBody()
+            .jsonPath("$.errors[0].code").isEqualTo("NOT_FOUND_HOUSEHOLD_MEMBER");
+    }
+
+    @Test
+    void should_undo_a_confirmation() {
+        when(wasteCollectionService.undoPutOut(FIRST_COLLECTION)).thenReturn(Mono.empty());
+
+        webTestClient.delete()
+            .uri("/household/waste/collections/2027-01-11/put-out")
+            .exchange()
+            .expectStatus().isNoContent();
+
+        verify(wasteCollectionService).undoPutOut(FIRST_COLLECTION);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"advance", "evening"})
+    void should_mark_a_reminder_of_the_kind_given(final String kind) {
+        when(wasteCollectionService.reminded(eq(FIRST_COLLECTION), any())).thenReturn(Mono.empty());
+
+        webTestClient.put()
+            .uri("/household/waste/collections/2027-01-11/reminded?kind={kind}", kind)
+            .exchange()
+            .expectStatus().isNoContent();
+
+        verify(wasteCollectionService).reminded(FIRST_COLLECTION, WasteReminder.fromValue(kind));
+    }
+
+    //only the two values, written as the API writes them - a bad request before the service is asked
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "/household/waste/collections/2027-01-11/reminded?kind=morning",
+        "/household/waste/collections/2027-01-11/reminded?kind=ADVANCE",
+        "/household/waste/collections/2027-01-11/reminded",
+        "/household/waste/collections/11.01.2027/reminded?kind=advance"
+    })
+    void should_refuse_a_reminder_it_does_not_know(final String uri) {
+        webTestClient.put()
+            .uri(uri)
+            .exchange()
+            .expectStatus().isBadRequest();
+
+        verifyNoInteractions(wasteCollectionService);
+    }
+
+    @Test
+    void should_answer_a_reminder_of_a_day_not_stored_with_its_code() {
+        when(wasteCollectionService.reminded(FIRST_COLLECTION, WasteReminder.ADVANCE))
+            .thenReturn(Mono.error(WasteCollectionNotFoundException.forDate(FIRST_COLLECTION)));
+
+        webTestClient.put()
+            .uri("/household/waste/collections/2027-01-11/reminded?kind=advance")
             .exchange()
             .expectStatus().isNotFound()
             .expectBody()

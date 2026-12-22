@@ -11,7 +11,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 //A collection day of the schedule (V28). The day itself is the key - there is no id to look up, and a day is
-//stored at most once. The fractions are an array column of the constant names, in the order they were written
+//stored at most once. The fractions are an array column of the constant names, in the order they were written. The
+//marks (V29, HAS-625) are null until set, in the local time of the house
 @Value
 @Builder
 @Table("waste_collections")
@@ -21,4 +22,8 @@ public class WasteCollectionEntity {
     LocalDate date;
     List<WasteFraction> fractions;
     LocalDateTime createdAt;
+    LocalDateTime putOutAt;
+    String putOutBy;
+    LocalDateTime advanceRemindedAt;
+    LocalDateTime eveningRemindedAt;
 }
