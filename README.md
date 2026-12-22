@@ -35,7 +35,8 @@ and each member's **role and rooms**, from which the web dashboard decides what 
 sees - and the **device registry**: every device of the house with its room, its kind and
 the way it is reached, which the device services read - and the **calendar of the house**:
 which days are days off, by the law and by the household - and the **waste collection
-schedule**: the dated collection days of the yearly leaflet of the collection company. PostgreSQL is accessed reactively over **R2DBC** (Spring Data R2DBC), the
+schedule**: the dated collection days of the yearly leaflet of the collection company, who put the bins
+out, which reminders were sent and to whom. PostgreSQL is accessed reactively over **R2DBC** (Spring Data R2DBC), the
 schema is managed by **Flyway**, and the whole request path is non-blocking (Spring WebFlux
 / Reactor). Domain models come from the shared `smart-home-sdk`.
 
@@ -352,17 +353,29 @@ Below the routed `/home/household/**`, so reachable through the gateway, every m
 | `PUT` | `/home/household/waste/schedule/{year}` | Replaces the year whole, in one statement: the body is a list of `WasteCollectionEntry` (`{"date": "2027-01-11", "fractions": ["mixed", "selective", "bio"]}`); a stored day the body leaves out is removed, a day it names is written, a day stored already keeps its row (its marks). An empty list clears the year. `204 No Content`. `400 INVALID_WASTE_SCHEDULE` with the reason in `details` for a day outside `{year}`, a day listed twice, a day without a date or without a fraction, a fraction listed twice on a day, more than 120 days, a year outside 2000 to 2099 - and then nothing is written. A fraction the SDK does not know is `400` without a code. |
 | `PUT` | `/home/household/waste/collections/{date}` | Creates or replaces one day; the body is `{"fractions": [...]}` (a record of this service - the day is in the path). A day stored already keeps its row. `200 OK` with the day as it is stored. `400 INVALID_WASTE_SCHEDULE` for no fraction, one listed twice or a year outside 2000 to 2099. |
 | `DELETE` | `/home/household/waste/collections/{date}` | Removes one day. `204 No Content`; `404 NOT_FOUND_WASTE_COLLECTION` when the day is not stored. |
+| `PUT` | `/home/household/waste/collections/{date}/put-out?member=<name>` | The bins of the day are out, said by a member (since 0.31.0, HAS-625): stores `putOutAt` and `putOutBy` (the name as the registry spells it). The first confirmation stays - a second one, by anybody, changes nothing. The member must exist; role, permissions and being switched on are not judged. `204 No Content`; `404 NOT_FOUND_HOUSEHOLD_MEMBER` for no member of that name (ignoring case), `404 NOT_FOUND_WASTE_COLLECTION` for a day not stored. |
+| `DELETE` | `/home/household/waste/collections/{date}/put-out` | The undo: clears `putOutAt` and `putOutBy`, the reminder marks stay. `204 No Content`, also when nothing was confirmed; `404 NOT_FOUND_WASTE_COLLECTION` for a day not stored. |
+| `PUT` | `/home/household/waste/collections/{date}/reminded?kind=advance\|evening` | The mark of `notification-service` that it sent that reminder of the day (since 0.31.0): `advanceRemindedAt` or `eveningRemindedAt`. Set once - the first time stays, so a repeat after a cut-off changes nothing. `204 No Content`; `404 NOT_FOUND_WASTE_COLLECTION` for a day not stored; `400` (no code) for another `kind` (lower case only). |
+| `GET` | `/home/household/waste/recipients` | The members the reminders go to (since 0.31.0), as the registry spells their names now, ordered ignoring case. `200 OK`, `[]` for none. |
+| `PUT` | `/home/household/waste/recipients` | Replaces the list whole; the body is a list of names (`["Anna", "Jan"]`), matched ignoring case. `200 OK` with the list as stored; `[]` clears it. `400 INVALID_WASTE_RECIPIENTS` with the name in `details` for a name of nobody, a member switched off, a member named twice (whatever the case), a missing or blank name, more than 20 names - and then nothing is written. |
 
 ```json
-[ { "date": "2027-01-11", "fractions": ["mixed", "selective", "bio"] },
+[ { "date": "2027-01-11", "fractions": ["mixed", "selective", "bio"],
+    "putOutAt": "2027-01-10T19:42:05.123456", "putOutBy": "Anna",
+    "advanceRemindedAt": "2027-01-09T18:00:01.5", "eveningRemindedAt": "2027-01-10T19:00:02.25" },
   { "date": "2027-04-24", "fractions": ["bulky"] } ]
 ```
 
 What a client has to know:
 
-- **The marks of a day** (`putOutAt`, `putOutBy`, `advanceRemindedAt`, `eveningRemindedAt` of the SDK model)
-  are not served yet - HAS-625 adds them. A mark left out is unknown, never "not done".
-- **The codes `INVALID_WASTE_SCHEDULE` and `NOT_FOUND_WASTE_COLLECTION` are contract**: the dashboard words them.
+- **The marks of a day** (`putOutAt`, `putOutBy`, `advanceRemindedAt`, `eveningRemindedAt` of the SDK model, since
+  0.31.0) are the local time of the house (Europe/Warsaw), with fractions of a second. A mark not set is left out of the
+  answer - unknown, never "not done". A rewrite of the year or of the day keeps them.
+- **`putOutBy` is history**: the name as spelt when the member pressed, kept through a later rename or removal.
+- **The recipients are members**: one removed from the registry leaves the list by itself; one switched off later stays
+  on it (`notification-service` sends nothing to them and warns).
+- **The codes `INVALID_WASTE_SCHEDULE`, `NOT_FOUND_WASTE_COLLECTION` and `INVALID_WASTE_RECIPIENTS` are contract**:
+  the dashboard words them.
 - **A new fraction is not additive**: a reader of the schedule that does not know it fails on the whole range, so
   no day is stored with it before this service, `notification-service` and the dashboard know it.
 
@@ -480,6 +493,9 @@ a stable name of the cause, for a caller that has to tell errors apart without p
 | `INVALID_DEVICE` | 400 | a device the model accepts and the registry does not: no binding or two, a binding that is not of the vendor or of the kind, a Shelly of generation 2 or later without its `deviceId`, a field of another kind, a change of the kind, `openingSensors` that are no registered opening sensors (or repeat one, or hold `null`), a Shelly channel of 4 to 199 or a zone (200 to 299) on any kind but `presence sensor`, an `appliance` without its settings or settings on another kind, an `idleBelowWatts` not below `runningAboveWatts`, an `inverter` binding of a named vendor or with a number of the other brand, a `water valve` on a Shelly of the first generation or on a channel other than 0, a `gree` binding of another vendor or the vendor `gree` with another binding, a `blebox` binding of another vendor or kind, or the vendor `blebox` with another binding, a `hikvision` binding of another vendor or kind, or the vendor `hikvision` with another binding, a `gate` without the channel 0, an `xsense` binding of another vendor or kind, or the vendor `xsense` with another binding |
 | `DEVICE_CONFLICT` | 409 | the binding of the device is taken by another device of the registry; or the device is an opening sensor that blinds or a gate still name, and cannot be removed |
 | `NOT_FOUND_DAY_OFF` | 404 | the household added no day off on that date - a holiday and a weekend are days off without being stored |
+| `INVALID_WASTE_SCHEDULE` | 400 | a waste collection year or day the rules refuse - a day outside the year, listed twice, without a fraction, a fraction twice, a year outside 2000 to 2099 (since 0.30.0) |
+| `NOT_FOUND_WASTE_COLLECTION` | 404 | no waste collection is stored on that day - for its removal and its marks (since 0.30.0) |
+| `INVALID_WASTE_RECIPIENTS` | 400 | a list of waste reminder recipients the rules refuse - a name of nobody, a member switched off, a member twice, a blank name, more than 20 (since 0.31.0) |
 
 The codes are API: a caller may branch on them, so they do not change without their callers.
 `message` and `details` are for people and may be reworded. Every other error — a rejected
@@ -506,7 +522,10 @@ does not know: the value fails while the body is read, and the answer is a `400`
   weekends are worked out by the service.
 - **Waste collections** (`V28`): `waste_collections` - `date` (the primary key), `fractions`
   (`TEXT[]` of the `WasteFraction` constant names, 1 to 6 - `waste_collections_fractions_count`,
-  none `NULL` - `waste_collections_fractions_no_null`) and `created_at` (the local time of the house).
+  none `NULL` - `waste_collections_fractions_no_null`) and `created_at` (the local time of the house); since `V29`
+  (HAS-625) the marks `put_out_at`, `put_out_by` (set together - `waste_collections_put_out_together`, the name 3 to 50
+  characters), `advance_reminded_at` and `evening_reminded_at`, all nullable. `waste_recipients` (`V29`) - `member_id`
+  (the primary key, referencing `household_members`, `ON DELETE CASCADE`) and `created_at`.
 - **Constraints of an Eaton point** (`V7` on the old table, `V13` on `devices`): `(gateway,
   point)` is unique — it is the natural key of an Eaton
   device. Every gateway numbers its own devices, so the same `point` on a *different*
