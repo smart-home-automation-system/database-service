@@ -11,7 +11,7 @@
 
 ![GitHub top language](https://img.shields.io/github/languages/top/smart-home-automation-system/database-service?style=plastic)
 ![Java](https://img.shields.io/badge/java-21-yellow?style=plastic)
-![SpringBoot](https://img.shields.io/badge/SpringBoot-4.2.0-blue?style=plastic)
+![SpringBoot](https://img.shields.io/badge/SpringBoot-4.2.1-blue?style=plastic)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=smart-home-automation-system_database-service&metric=coverage)](https://sonarcloud.io/summary/new_code?id=smart-home-automation-system_database-service)
 [![Lines of Code](https://sonarcloud.io/api/project_badges/measure?project=smart-home-automation-system_database-service&metric=ncloc)](https://sonarcloud.io/summary/new_code?id=smart-home-automation-system_database-service)
 
@@ -34,7 +34,8 @@ which room) and the **household registry**: the household members and the Wi-Fi 
 and each member's **role and rooms**, from which the web dashboard decides what that person
 sees - and the **device registry**: every device of the house with its room, its kind and
 the way it is reached, which the device services read - and the **calendar of the house**:
-which days are days off, by the law and by the household. PostgreSQL is accessed reactively over **R2DBC** (Spring Data R2DBC), the
+which days are days off, by the law and by the household - and the **waste collection
+schedule**: the dated collection days of the yearly leaflet of the collection company. PostgreSQL is accessed reactively over **R2DBC** (Spring Data R2DBC), the
 schema is managed by **Flyway**, and the whole request path is non-blocking (Spring WebFlux
 / Reactor). Domain models come from the shared `smart-home-sdk`.
 
@@ -334,6 +335,37 @@ What a client has to know:
 - **The holidays are those of the law as it stands**: Epiphany counts from 2011 and Christmas
   Eve from 2025, the years they became days off. A holiday added by a later law needs a release.
 
+## Waste collections
+
+The waste collection schedule of the house (HAS-624, epic HAS-622; `WasteCollection`,
+`WasteCollectionEntry` and `WasteFraction` of `smart-home-sdk` >= 1.32.0): the dated
+collection days of the yearly leaflet of the collection company, each with what is collected -
+`mixed`, `selective` (paper, glass, metals and plastics as one fraction), `bio`, `bulky`,
+`textiles`, `christmas trees`. Stored as days, never as a rule: holidays move collections.
+A year is written whole by the `waste-schedule` skill from a photo of the leaflet; single days
+are corrected by the dashboard. `notification-service` reads it to remind the household.
+Below the routed `/home/household/**`, so reachable through the gateway, every method.
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/home/household/waste/collections?from=<date>&to=<date>` | The collection days of the range, in the order of the calendar: `date` and `fractions` (in the order they were written). Both bounds are optional, written `2027-01-11` and nothing else; the start is included and the end is not. Without `from` the range starts on 1 January of the current year of the house (Europe/Warsaw, `household.waste.zone`), without `to` it ends with the year of its start. `200 OK`, `[]` for a range without days. `400` (no code) for a date that cannot be read, a range that does not start before it ends or one outside the years 2000 to 2099. |
+| `PUT` | `/home/household/waste/schedule/{year}` | Replaces the year whole, in one statement: the body is a list of `WasteCollectionEntry` (`{"date": "2027-01-11", "fractions": ["mixed", "selective", "bio"]}`); a stored day the body leaves out is removed, a day it names is written, a day stored already keeps its row (its marks). An empty list clears the year. `204 No Content`. `400 INVALID_WASTE_SCHEDULE` with the reason in `details` for a day outside `{year}`, a day listed twice, a day without a date or without a fraction, a fraction listed twice on a day, more than 120 days, a year outside 2000 to 2099 - and then nothing is written. A fraction the SDK does not know is `400` without a code. |
+| `PUT` | `/home/household/waste/collections/{date}` | Creates or replaces one day; the body is `{"fractions": [...]}` (a record of this service - the day is in the path). A day stored already keeps its row. `200 OK` with the day as it is stored. `400 INVALID_WASTE_SCHEDULE` for no fraction, one listed twice or a year outside 2000 to 2099. |
+| `DELETE` | `/home/household/waste/collections/{date}` | Removes one day. `204 No Content`; `404 NOT_FOUND_WASTE_COLLECTION` when the day is not stored. |
+
+```json
+[ { "date": "2027-01-11", "fractions": ["mixed", "selective", "bio"] },
+  { "date": "2027-04-24", "fractions": ["bulky"] } ]
+```
+
+What a client has to know:
+
+- **The marks of a day** (`putOutAt`, `putOutBy`, `advanceRemindedAt`, `eveningRemindedAt` of the SDK model)
+  are not served yet - HAS-625 adds them. A mark left out is unknown, never "not done".
+- **The codes `INVALID_WASTE_SCHEDULE` and `NOT_FOUND_WASTE_COLLECTION` are contract**: the dashboard words them.
+- **A new fraction is not additive**: a reader of the schedule that does not know it fails on the whole range, so
+  no day is stored with it before this service, `notification-service` and the dashboard know it.
+
 ## Household registry
 
 Members are addressed by **name** and their devices by **MAC address**: both are unique in
@@ -472,6 +504,9 @@ does not know: the value fails while the body is read, and the answer is a `400`
 - **Calendar** (`V15`): `days_off` - `date` (the primary key), `reason` (not blank, at most 100
   characters) and `created_at`. Only the days the household added; the holidays and the
   weekends are worked out by the service.
+- **Waste collections** (`V28`): `waste_collections` - `date` (the primary key), `fractions`
+  (`TEXT[]` of the `WasteFraction` constant names, 1 to 6 - `waste_collections_fractions_count`,
+  none `NULL` - `waste_collections_fractions_no_null`) and `created_at` (the local time of the house).
 - **Constraints of an Eaton point** (`V7` on the old table, `V13` on `devices`): `(gateway,
   point)` is unique — it is the natural key of an Eaton
   device. Every gateway numbers its own devices, so the same `point` on a *different*
