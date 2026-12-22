@@ -31,7 +31,9 @@ class CustomErrorDescriptionTest {
                 "NOT_FOUND_DAY_OFF",
                 "MEMBER_SWITCHED_OFF",
                 "NOT_FOUND_REQUEST",
-                "INVALID_REQUEST"
+                "INVALID_REQUEST",
+                "INVALID_WASTE_SCHEDULE",
+                "NOT_FOUND_WASTE_COLLECTION"
             );
     }
 }
